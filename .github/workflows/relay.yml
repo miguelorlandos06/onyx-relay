@@ -1,0 +1,88 @@
+name: relay-server
+
+# Relay Onyx: egress en GitHub Actions. Se auto-relanza con gh para cubrir
+# 24/7 respetando el límite de 6 h/job (con margen para shutdown graceful).
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  run-relay:
+    name: Relay Server (Onyx)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cancelar run anterior si está corriendo
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "Buscando runs en progreso..."
+          CURRENT_RUN_ID=${{ github.run_id }}
+          RUNS=$(gh run list --repo "$REPO" --workflow "relay-server" --status in_progress --json databaseId -q '.[].databaseId')
+          for RUN_ID in $RUNS; do
+            if [ "$RUN_ID" != "$CURRENT_RUN_ID" ]; then
+              echo "Cancelando run anterior: $RUN_ID"
+              gh run cancel "$RUN_ID" --repo "$REPO" || true
+            fi
+          done
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+
+      - name: Compilar relay
+        run: go build -trimpath -ldflags="-s -w" -o onyx-relay ./cmd/relay
+
+      - name: Ejecutar relay (perfil Onyx v2.0, sincronizado con la APK)
+        env:
+          PROXY_SHARED_SECRET: ${{ secrets.PROXY_SHARED_SECRET }}
+          TODUS_BASE_URL: ${{ secrets.TODUS_BASE_URL }}
+          ALLOWLIST: ${{ secrets.ALLOWLIST }}
+          LOG_LEVEL: info
+          # PERFIL ONYX v2.0 «E-onyx-4m-w16» — ganador del benchmark
+          # (tests/bench.py). Sincronizado con RelaySettings.kt de la APK.
+          POLL_INTERVAL: "0.05"
+          CHUNK_SIZE: "4194304"
+          WINDOW_SIZE: "16"
+          ACK_EVERY: "8"
+          TCP_COALESCE_MS: "50"
+          HTTP_TIMEOUT: "20"
+          HTTP_RETRIES: "4"
+          CONNECT_TIMEOUT: "15"
+          WRITE_TIMEOUT: "15"
+          QUEUE_POLL_INTERVAL: "0.1"
+          MAX_SESSIONS: "64"
+          UDP_BATCH_COUNT: "128"
+          UDP_BATCH_DELAY_MS: "10"
+          UDP_BATCH_MAX_BYTES: "262144"
+          UDP_MAX_FLOWS: "512"
+          UDP_POLL_INTERVAL: "0.05"
+          UDP_UPLOAD_WORKERS: "8"
+          TODUS_DELETE_AFTER_READ: "true"
+          ENCRYPTION_ENABLED: "true"
+        run: |
+          timeout 16200 ./onyx-relay || true
+
+      - name: Esperar y relanzar
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "Esperando 30 minutos para margen de seguridad..."
+          sleep 1800
+          echo "Lanzando el siguiente run automáticamente..."
+          gh workflow run "relay-server" --repo "$REPO"

@@ -1,0 +1,29 @@
+# Entorno local
+.env
+.env.local
+*.env.local
+
+# Binarios
+/relay
+/onyx-client
+/todus_relay_vps
+/bin/
+/dist/
+/tests/mocks3/mocks3
+*.exe
+*.test
+*.prof
+*.out
+
+# Go
+vendor/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*~
+
+# Logs / runtime
+*.log
